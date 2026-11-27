@@ -1,23 +1,57 @@
 import { useEffect, useRef } from 'react'
+import api from '../utils/api'
 import useAppStore from '../store/useAppStore'
 
 export function useWebSocket() {
   const { setSnapshot, setWsConnected, token } = useAppStore()
   const wsRef = useRef(null)
   const reconnectRef = useRef(null)
+  const pollRef = useRef(null)
 
   useEffect(() => {
     if (!token) return
+    let cancelled = false
 
-    const connect = () => {
+    const fetchSnapshot = async () => {
+      try {
+        const res = await api.get('/dashboard/snapshot')
+        if (!cancelled && res?.data) {
+          setSnapshot(res.data)
+          setWsConnected(true)
+        }
+      } catch (e) {
+        if (!cancelled) setWsConnected(false)
+      }
+    }
+
+    // Immediately load initial snapshot over HTTP (essential for serverless environments)
+    fetchSnapshot()
+
+    const isLocal =
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1'
+
+    const startPolling = () => {
+      if (pollRef.current) return
+      pollRef.current = setInterval(fetchSnapshot, 15000)
+    }
+
+    const connectWS = () => {
+      if (!isLocal || cancelled) {
+        startPolling()
+        return
+      }
+
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
       const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live`)
       wsRef.current = ws
 
       ws.onopen = () => {
         setWsConnected(true)
-        console.log('✅ WebSocket connected')
-        // Heartbeat
+        if (pollRef.current) {
+          clearInterval(pollRef.current)
+          pollRef.current = null
+        }
         const ping = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) ws.send('ping')
         }, 25000)
@@ -34,19 +68,22 @@ export function useWebSocket() {
       }
 
       ws.onclose = () => {
-        setWsConnected(false)
         clearInterval(ws._pingInterval)
-        // Reconnect after 5 seconds
-        reconnectRef.current = setTimeout(connect, 5000)
+        if (!cancelled) {
+          startPolling()
+          reconnectRef.current = setTimeout(connectWS, 10000)
+        }
       }
 
       ws.onerror = () => ws.close()
     }
 
-    connect()
+    connectWS()
 
     return () => {
+      cancelled = true
       clearTimeout(reconnectRef.current)
+      clearInterval(pollRef.current)
       if (wsRef.current) wsRef.current.close()
     }
   }, [token])

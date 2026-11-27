@@ -9,6 +9,7 @@ __pycache__/
 # Node / Web (just in case, though web/.gitignore exists)
 node_modules/
 dist/
+.vercel/
 
 # OS / IDE
 .DS_Store

@@ -1,0 +1,14 @@
+.git/
+.vercel/
+doc.txt
+image.png
+image (2).png
+project_structure_and_workflow.md
+start_backend.bat
+start_web.bat
+README.md
+backend/venv/
+backend/.venv/
+backend/__pycache__/
+backend/*.db
+web/node_modules/

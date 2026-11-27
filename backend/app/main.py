@@ -4,13 +4,20 @@ FastAPI Backend Entry Point
 """
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+try:
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+except ImportError:
+    AsyncIOScheduler = None
+
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
 
 from app.config import settings
 from app.database import init_db
@@ -29,7 +36,23 @@ from app.routers import auth, dashboard, corridors, suppliers, scenarios, alerts
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
 
-scheduler = AsyncIOScheduler()
+scheduler = AsyncIOScheduler() if (AsyncIOScheduler and not IS_VERCEL) else None
+_init_lock = asyncio.Lock()
+_initialized = False
+
+
+async def ensure_initialized():
+    """Ensure DB, default users, and digital twin state are initialized once per process."""
+    global _initialized
+    if _initialized:
+        return
+    async with _init_lock:
+        if _initialized:
+            return
+        await init_db()
+        await seed_users()
+        await refresh_digital_twin()
+        _initialized = True
 
 
 async def refresh_digital_twin():
@@ -85,31 +108,23 @@ async def refresh_digital_twin():
 async def lifespan(app: FastAPI):
     """Startup and shutdown lifecycle."""
     logger.info("🚀 Starting Energy Supply Chain Resilience System...")
-    
-    # Initialize database
-    await init_db()
-    logger.info("✅ Database initialized")
-    
-    # Seed default users
-    await seed_users()
-    
-    # Run initial data refresh
-    await refresh_digital_twin()
-    
-    # Schedule recurring refresh every 5 minutes
-    scheduler.add_job(
-        refresh_digital_twin,
-        "interval",
-        minutes=5,
-        id="digital_twin_refresh",
-    )
-    scheduler.start()
-    logger.info("✅ Scheduler started (5-minute refresh interval)")
-    
+    await ensure_initialized()
+    logger.info("✅ Database, users, and Digital Twin initialized")
+
+    if scheduler is not None:
+        scheduler.add_job(
+            refresh_digital_twin,
+            "interval",
+            minutes=5,
+            id="digital_twin_refresh",
+        )
+        scheduler.start()
+        logger.info("✅ Scheduler started (5-minute refresh interval)")
+
     yield
-    
-    # Shutdown
-    scheduler.shutdown()
+
+    if scheduler is not None and scheduler.running:
+        scheduler.shutdown()
     logger.info("👋 Server shutting down")
 
 
@@ -181,6 +196,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def serverless_lazy_init(request: Request, call_next):
+    await ensure_initialized()
+    return await call_next(request)
 
 # Routers
 app.include_router(auth.router)

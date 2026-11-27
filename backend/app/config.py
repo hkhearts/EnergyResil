@@ -2,8 +2,11 @@
 Application configuration using Pydantic Settings.
 Reads from .env file automatically.
 """
+import os
 from pydantic_settings import BaseSettings
 from typing import List
+
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
 
 
 class Settings(BaseSettings):
@@ -26,7 +29,11 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
     
     # Database
-    DATABASE_URL: str = "sqlite+aiosqlite:///./energy_resilience.db"
+    DATABASE_URL: str = (
+        "sqlite+aiosqlite:////tmp/energy_resilience.db"
+        if IS_VERCEL
+        else "sqlite+aiosqlite:///./energy_resilience.db"
+    )
     
     # CORS
     ALLOWED_ORIGINS: str = "http://localhost:5173,http://localhost:3000"

@@ -3,20 +3,32 @@ Machine Learning Risk Predictor using Scikit-learn.
 Trains a RandomForest model on synthetic historical data to predict corridor disruption risk.
 """
 import logging
-import numpy as np
-import pandas as pd
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.preprocessing import StandardScaler
 from typing import Dict
+
+try:
+    import numpy as np
+    import pandas as pd
+    from sklearn.ensemble import RandomForestRegressor
+    from sklearn.preprocessing import StandardScaler
+    HAS_SKLEARN = True
+except ImportError:
+    HAS_SKLEARN = False
 
 logger = logging.getLogger(__name__)
 
+
 class MLRiskPredictor:
     def __init__(self):
-        self.model = RandomForestRegressor(n_estimators=100, random_state=42)
-        self.scaler = StandardScaler()
         self._is_trained = False
-        self._train_dummy_model()
+        if HAS_SKLEARN:
+            self.model = RandomForestRegressor(n_estimators=100, random_state=42)
+            self.scaler = StandardScaler()
+            self._train_dummy_model()
+        else:
+            self.model = None
+            self.scaler = None
+            self._is_trained = True
+            logger.info("Using lightweight analytical risk predictor (scikit-learn not bundled)")
         
     def _train_dummy_model(self):
         """
@@ -81,18 +93,35 @@ class MLRiskPredictor:
         """
         if not self._is_trained:
             return 0.0
-            
+
+        geo = float(features.get('geo_intensity', 0))
+        weather = float(features.get('weather_sev', 0))
+        news = float(features.get('news_sentiment', 0))
+        congestion = float(features.get('congestion', 50))
+        incidents = float(features.get('historical_incidents', 0))
+
+        if not HAS_SKLEARN:
+            score = (
+                10.0
+                + geo * 0.4
+                + weather * 0.2
+                + news * 0.25
+                + (congestion / 500.0) * 10.0
+                + incidents * 1.5
+            )
+            return max(0.0, min(100.0, score))
+
         X_pred = pd.DataFrame([{
-            'geo_intensity': features.get('geo_intensity', 0),
-            'weather_sev': features.get('weather_sev', 0),
-            'news_sentiment': features.get('news_sentiment', 0),
-            'congestion': features.get('congestion', 50),
-            'historical_incidents': features.get('historical_incidents', 0)
+            'geo_intensity': geo,
+            'weather_sev': weather,
+            'news_sentiment': news,
+            'congestion': congestion,
+            'historical_incidents': incidents
         }])
-        
+
         X_scaled = self.scaler.transform(X_pred)
         prediction = self.model.predict(X_scaled)[0]
-        
+
         return max(0.0, min(100.0, float(prediction)))
 
 # Singleton instance
